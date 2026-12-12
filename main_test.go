@@ -11,7 +11,7 @@ import (
 
 func TestMainServerRoutes(t *testing.T) {
 	store := monitor.NewStore(10)
-	srv := api.NewServer(store, "")
+	srv := api.NewServer(store, monitor.NewHealthStore(), "")
 	handler := srv.Routes()
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
