@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -104,14 +105,21 @@ func (p *Prober) probe(ctx context.Context, target Target) ProbeResult {
 
 	var redisAlive *bool
 	if up {
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxProbeBody))
-		if readErr == nil {
-			var payload struct {
-				RedisAlive *bool `json:"redis_alive"`
-			}
-			if json.Unmarshal(body, &payload) == nil && payload.RedisAlive != nil {
-				value := *payload.RedisAlive
-				redisAlive = &value
+		// An HTML 2xx means the request hit a catch-all (e.g. an SPA fallback)
+		// rather than a real health endpoint. Treat it as down so a
+		// misconfigured target cannot report a false "up".
+		if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+			up = false
+		} else {
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxProbeBody))
+			if readErr == nil {
+				var payload struct {
+					RedisAlive *bool `json:"redis_alive"`
+				}
+				if json.Unmarshal(body, &payload) == nil && payload.RedisAlive != nil {
+					value := *payload.RedisAlive
+					redisAlive = &value
+				}
 			}
 		}
 	}
