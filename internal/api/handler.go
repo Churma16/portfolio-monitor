@@ -15,14 +15,20 @@ import (
 // Server encapsulates the HTTP API and metrics store.
 type Server struct {
 	store     *monitor.Store
+	health    *monitor.HealthStore
 	authToken string
 	startTime time.Time
 }
 
-// NewServer initializes a new API server.
-func NewServer(store *monitor.Store, authToken string) *Server {
+// NewServer initializes a new API server. A nil health store is replaced with
+// an empty one so /api/status always responds.
+func NewServer(store *monitor.Store, health *monitor.HealthStore, authToken string) *Server {
+	if health == nil {
+		health = monitor.NewHealthStore()
+	}
 	return &Server{
 		store:     store,
+		health:    health,
 		authToken: strings.TrimSpace(authToken),
 		startTime: time.Now().UTC(),
 	}
@@ -35,6 +41,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("GET /api/stats", s.handleStats)
+	mux.HandleFunc("GET /api/status", s.handleStatus)
 
 	mux.HandleFunc("POST /api/events", s.handleEvents)
 	mux.HandleFunc("POST /api/metrics", s.handleEvents) // alias
@@ -61,6 +68,17 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(s.store.Stats())
+}
+
+// handleStatus serves the public, read-only service health snapshot used by the
+// frontend status card. It is CORS-open so it can be fetched either same-origin
+// (via the edge proxy) or directly cross-origin.
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(s.health.Status())
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -159,8 +177,8 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w, statusCode: http.StatusOK}
 		next.ServeHTTP(rec, r)
 
-		// Suppress verbose logging for frequent /metrics and /health checks
-		if r.URL.Path != "/metrics" && r.URL.Path != "/health" {
+		// Suppress verbose logging for frequent polling endpoints
+		if r.URL.Path != "/metrics" && r.URL.Path != "/health" && r.URL.Path != "/api/status" {
 			log.Printf("[HTTP] %s %s %d (latency: %v)", r.Method, r.URL.Path, rec.statusCode, time.Since(start))
 		}
 	})

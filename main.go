@@ -23,7 +23,24 @@ func main() {
 	authToken := os.Getenv("MONITOR_AUTH_TOKEN")
 
 	store := monitor.NewStore(100)
-	server := api.NewServer(store, authToken)
+	healthStore := monitor.NewHealthStore()
+	server := api.NewServer(store, healthStore, authToken)
+
+	targets := monitor.ParseTargets(os.Getenv("MONITOR_HEALTH_TARGETS"))
+	probeTimeout := parseDurationEnv("MONITOR_HEALTH_TIMEOUT", 5*time.Second)
+	probeInterval := parseDurationEnv("MONITOR_HEALTH_INTERVAL", 30*time.Second)
+	prober := monitor.NewProber(healthStore, targets, probeTimeout, probeInterval)
+
+	// Probe loop runs for the lifetime of the process.
+	probeCtx, stopProbe := context.WithCancel(context.Background())
+	defer stopProbe()
+	go prober.Run(probeCtx)
+
+	if len(targets) == 0 {
+		log.Printf("[INFO] MONITOR_HEALTH_TARGETS not set; /api/status will report no services")
+	} else {
+		log.Printf("[INFO] probing %d health target(s) every %s", len(targets), probeInterval)
+	}
 
 	httpServer := &http.Server{
 		Addr:         ":" + port,
@@ -61,4 +78,19 @@ func main() {
 		}
 		log.Println("[INFO] Server stopped gracefully.")
 	}
+}
+
+// parseDurationEnv reads a Go duration string from the environment, falling
+// back to def when unset or invalid.
+func parseDurationEnv(key string, def time.Duration) time.Duration {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed <= 0 {
+		log.Printf("[WARN] invalid %s=%q, using default %s", key, raw, def)
+		return def
+	}
+	return parsed
 }

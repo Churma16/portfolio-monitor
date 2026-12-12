@@ -7,13 +7,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Churma16/portfolio-monitor/internal/monitor"
 )
 
 func TestServer_HealthAndMetrics(t *testing.T) {
 	store := monitor.NewStore(10)
-	server := NewServer(store, "")
+	server := NewServer(store, monitor.NewHealthStore(), "")
 	handler := server.Routes()
 
 	// 1. Health check
@@ -43,7 +44,7 @@ func TestServer_HealthAndMetrics(t *testing.T) {
 
 func TestServer_EventsIngestion(t *testing.T) {
 	store := monitor.NewStore(10)
-	server := NewServer(store, "secret123")
+	server := NewServer(store, monitor.NewHealthStore(), "secret123")
 	handler := server.Routes()
 
 	// 1. Unauthorized when token is missing
@@ -110,5 +111,42 @@ func TestServer_EventsIngestion(t *testing.T) {
 	}
 	if stats.TotalEvents != 3 {
 		t.Errorf("expected 3 total recorded events, got %d", stats.TotalEvents)
+	}
+}
+
+func TestServer_StatusEndpoint(t *testing.T) {
+	store := monitor.NewStore(10)
+	health := monitor.NewHealthStore()
+	up := true
+	health.Record([]monitor.ProbeResult{
+		{Name: "Laravel API", Up: true, LatencyMs: 12, RedisAlive: &up},
+	}, time.Now().UTC())
+
+	server := NewServer(store, health, "")
+	handler := server.Routes()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from /api/status, got %d", rr.Code)
+	}
+	if rr.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("expected CORS header on /api/status")
+	}
+
+	var status monitor.StatusSummary
+	if err := json.Unmarshal(rr.Body.Bytes(), &status); err != nil {
+		t.Fatalf("failed to decode status: %v", err)
+	}
+	if len(status.UptimeDays) != monitor.UptimeWindowDays {
+		t.Errorf("expected %d uptime days, got %d", monitor.UptimeWindowDays, len(status.UptimeDays))
+	}
+	if status.UptimeSamples != 1 {
+		t.Errorf("expected 1 sample, got %d", status.UptimeSamples)
+	}
+	if len(status.Services) != 2 {
+		t.Errorf("expected 2 services (backend + redis), got %d", len(status.Services))
 	}
 }
