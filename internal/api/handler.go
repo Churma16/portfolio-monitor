@@ -177,8 +177,8 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w, statusCode: http.StatusOK}
 		next.ServeHTTP(rec, r)
 
-		// Suppress verbose logging for frequent /metrics and /health checks
-		if r.URL.Path != "/metrics" && r.URL.Path != "/health" {
+		// Suppress verbose logging for frequent polling endpoints
+		if r.URL.Path != "/metrics" && r.URL.Path != "/health" && r.URL.Path != "/api/status" {
 			log.Printf("[HTTP] %s %s %d (latency: %v)", r.Method, r.URL.Path, rec.statusCode, time.Since(start))
 		}
 	})

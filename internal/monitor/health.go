@@ -71,6 +71,7 @@ type HealthStore struct {
 	buckets   map[string]*dayBucket
 	services  map[string]ServiceStatus
 	order     []string
+	redisSeen bool
 	lastCheck time.Time
 }
 
@@ -122,10 +123,16 @@ func (s *HealthStore) Record(results []ProbeResult, now time.Time) {
 		}
 	}
 
+	// The Redis row appears once any backend has reported redis_alive. Once it
+	// is known, keep it current: if this batch has no redis_alive signal (e.g.
+	// every backend is down) it is reported down rather than left stale-up.
 	if redisReported {
+		s.redisSeen = true
+	}
+	if s.redisSeen && len(results) > 0 {
 		s.setServiceLocked(ServiceStatus{
 			Name:      RedisServiceName,
-			Up:        redisAllUp,
+			Up:        redisReported && redisAllUp,
 			LatencyMs: 0,
 			CheckedAt: now,
 		})

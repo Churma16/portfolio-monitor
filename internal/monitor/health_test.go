@@ -105,6 +105,51 @@ func TestHealthStore_RedisDownWhenAnyBackendReportsFalse(t *testing.T) {
 	}
 }
 
+func TestHealthStore_RedisGoesDownWhenNoBackendReports(t *testing.T) {
+	store := NewHealthStore()
+	t1 := time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 2, 2, 0, 0, 30, 0, time.UTC)
+
+	// First batch: a backend reports redis_alive=true, so Redis appears up.
+	store.Record([]ProbeResult{
+		{Name: "Laravel API", Up: true, RedisAlive: boolPtr(true), CheckedAt: t1},
+	}, t1)
+
+	// Second batch: the backend is down, so no redis_alive signal arrives.
+	// Redis must not stay stale-up.
+	store.Record([]ProbeResult{
+		{Name: "Laravel API", Up: false, CheckedAt: t2},
+	}, t2)
+
+	status := store.Status()
+	var redis *ServiceStatus
+	for i := range status.Services {
+		if status.Services[i].Name == RedisServiceName {
+			redis = &status.Services[i]
+		}
+	}
+	if redis == nil {
+		t.Fatal("expected a Redis service row once it was reported")
+	}
+	if redis.Up {
+		t.Error("expected Redis to be down when no backend reports redis_alive")
+	}
+}
+
+func TestHealthStore_RedisAbsentUntilReported(t *testing.T) {
+	store := NewHealthStore()
+	now := time.Date(2026, 2, 3, 0, 0, 0, 0, time.UTC)
+
+	// Backends that never expose redis_alive should not spawn a phantom row.
+	store.Record([]ProbeResult{{Name: "Laravel API", Up: true, CheckedAt: now}}, now)
+
+	for _, svc := range store.Status().Services {
+		if svc.Name == RedisServiceName {
+			t.Fatal("did not expect a Redis row before any backend reported redis_alive")
+		}
+	}
+}
+
 func TestHealthStore_NoData(t *testing.T) {
 	store := NewHealthStore()
 	status := store.Status()
