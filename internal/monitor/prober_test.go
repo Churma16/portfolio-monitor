@@ -69,3 +69,24 @@ func TestProber_ProbeOnceEmptyTargetsIsNoop(t *testing.T) {
 		t.Errorf("expected no samples for empty targets, got %d", status.UptimeSamples)
 	}
 }
+
+func TestProber_HTMLFallbackCountsAsDown(t *testing.T) {
+	spaFallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("<!DOCTYPE html><html><body>app</body></html>"))
+	}))
+	defer spaFallback.Close()
+
+	store := NewHealthStore()
+	prober := NewProber(store, []Target{{Name: "Laravel API", URL: spaFallback.URL}}, time.Second, time.Minute)
+	prober.ProbeOnce(context.Background())
+
+	status := store.Status()
+	if len(status.Services) != 1 {
+		t.Fatalf("expected 1 service, got %d", len(status.Services))
+	}
+	if status.Services[0].Up {
+		t.Error("expected an HTML 200 fallback to be reported down")
+	}
+}
